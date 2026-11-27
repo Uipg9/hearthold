@@ -117,7 +117,8 @@ public final class VillageService {
 		for (Villager villager : villagersIn(level, v)) {
 			CitizenTag tag = CitizenTag.of(villager);
 			if (tag != null && data(level.getServer()).villageOf(tag).isPresent()) continue;
-			register(v, villager, day, "joined the village");
+			register(v, villager, day, "joined the village").seen = true;
+			v.jobsUnlocked = true;
 			n++;
 		}
 		if (n > 0) data(level.getServer()).setDirty();

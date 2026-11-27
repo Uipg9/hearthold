@@ -1,6 +1,7 @@
 package dev.brian.hearthold;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -39,24 +40,35 @@ public final class BedGuard {
 	}
 
 	/**
-	 * One guard pass: drop reserved beds that were broken, evict villagers from protected beds and take their
-	 * free tickets, release tickets of beds no longer protected.
+	 * One guard pass: remember online players' respawn beds, drop remembered/reserved beds that were broken,
+	 * evict villagers from protected beds and take their free tickets, release tickets of beds no longer protected.
 	 */
 	public static void tick(MinecraftServer server) {
+		tick(server, server.getPlayerList().getPlayers());
+	}
+
+	/**
+	 * {@link #tick(MinecraftServer)} with an explicit set of online players. Players not in {@code online} keep
+	 * their remembered respawn bed (that is what makes it protected while they are offline). Public for tests.
+	 */
+	public static void tick(MinecraftServer server, Collection<ServerPlayer> online) {
 		ServerLevel level = server.overworld();
 		if (level == null) return;
 		VillageData data = VillageData.get(server);
 		PoiManager poi = level.getPoiManager();
-		boolean dirty = false;
+		boolean dirty = rememberRespawnBeds(level, data, online);
 
-		// Reserved beds that were broken (chunk loaded, no HOME POI left) stop being reserved.
+		// Beds that were broken (chunk loaded, no HOME POI left) stop being reserved / remembered.
 		for (Village v : data.villages.values()) {
 			if (v.reservedBeds.removeIf(pos -> level.isLoaded(pos) && !poi.existsAtPosition(PoiTypes.HOME, pos))) {
 				dirty = true;
 			}
 		}
+		if (data.respawnBeds.values().removeIf(pos -> level.isLoaded(pos) && !poi.existsAtPosition(PoiTypes.HOME, pos))) {
+			dirty = true;
+		}
 
-		Set<BlockPos> prot = protectedBeds(server);
+		Set<BlockPos> prot = protectedBeds(data);
 		for (BlockPos pos : prot) {
 			// Never touch POI data in unloaded chunks (that would read sections from disk).
 			if (!level.isLoaded(pos) || !poi.existsAtPosition(PoiTypes.HOME, pos)) continue;
@@ -88,24 +100,39 @@ public final class BedGuard {
 			.orElse(0);
 	}
 
-	/** True if {@code headPos} (an overworld bed head) is a player's respawn bed or a reserved bed. */
-	public static boolean isProtected(MinecraftServer server, BlockPos headPos) {
-		return protectedBeds(server).contains(headPos);
+	/**
+	 * Updates the remembered respawn bed of each online player: set/changed to their overworld bed head, cleared
+	 * when their respawn is no longer an overworld bed. An unloaded respawn chunk leaves the entry as it is.
+	 * Returns true if anything changed.
+	 */
+	private static boolean rememberRespawnBeds(ServerLevel level, VillageData data, Collection<ServerPlayer> online) {
+		boolean dirty = false;
+		for (ServerPlayer p : online) {
+			ServerPlayer.RespawnConfig cfg = p.getRespawnConfig();
+			BlockPos head = null;
+			if (cfg != null && cfg.respawnData() != null && cfg.respawnData().dimension() == Level.OVERWORLD) {
+				BlockPos pos = cfg.respawnData().pos();
+				if (!level.isLoaded(pos)) continue;
+				head = bedHead(level, pos);
+			}
+			if (head == null) {
+				if (data.respawnBeds.remove(p.getUUID()) != null) dirty = true;
+			} else if (!head.equals(data.respawnBeds.put(p.getUUID(), head))) {
+				dirty = true;
+			}
+		}
+		return dirty;
 	}
 
-	/** Head positions of every online player's overworld respawn bed plus every village's reserved beds. */
-	static Set<BlockPos> protectedBeds(MinecraftServer server) {
-		Set<BlockPos> out = new LinkedHashSet<>();
-		ServerLevel level = server.overworld();
-		for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-			ServerPlayer.RespawnConfig cfg = p.getRespawnConfig();
-			if (cfg == null || cfg.respawnData() == null || cfg.respawnData().dimension() != Level.OVERWORLD) continue;
-			BlockPos pos = cfg.respawnData().pos();
-			if (!level.isLoaded(pos)) continue;
-			BlockPos head = bedHead(level, pos);
-			if (head != null) out.add(head);
-		}
-		for (Village v : VillageData.get(server).villages.values()) out.addAll(v.reservedBeds);
+	/** True if {@code headPos} (an overworld bed head) is a player's respawn bed or a reserved bed. */
+	public static boolean isProtected(MinecraftServer server, BlockPos headPos) {
+		return protectedBeds(VillageData.get(server)).contains(headPos);
+	}
+
+	/** Head positions of every remembered player respawn bed (online or not) plus every village's reserved beds. */
+	static Set<BlockPos> protectedBeds(VillageData data) {
+		Set<BlockPos> out = new LinkedHashSet<>(data.respawnBeds.values());
+		for (Village v : data.villages.values()) out.addAll(v.reservedBeds);
 		return out;
 	}
 

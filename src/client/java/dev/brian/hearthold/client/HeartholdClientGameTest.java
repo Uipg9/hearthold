@@ -416,6 +416,25 @@ public class HeartholdClientGameTest implements FabricClientGameTest {
 				if (a.getBrain().getMemory(MemoryModuleType.HOME).isPresent()) return "villager still remembers the respawn bed as home";
 				if (!VillageData.get(server).heldBeds.contains(RESPAWN_HEAD)) return "respawn bed not in heldBeds";
 				if (freeTicket(poi, RESPAWN_HEAD)) return "respawn bed still has a free HOME ticket";
+				if (!RESPAWN_HEAD.equals(VillageData.get(server).respawnBeds.get(p.getUUID()))) {
+					return "respawn bed not remembered in respawnBeds";
+				}
+
+				// Offline: a guard pass with no online players must keep the bed protected from persisted data
+				// alone, and still evict a villager that claims it.
+				a.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(Level.OVERWORLD, RESPAWN_HEAD));
+				BedGuard.tick(server, List.of());
+				if (!BedGuard.isProtected(server, RESPAWN_HEAD)) return "offline: respawn bed not protected";
+				if (a.getBrain().getMemory(MemoryModuleType.HOME).isPresent()) return "offline: villager still remembers the respawn bed";
+				if (!VillageData.get(server).heldBeds.contains(RESPAWN_HEAD)) return "offline: respawn bed not held";
+				if (freeTicket(poi, RESPAWN_HEAD)) return "offline: respawn bed has a free HOME ticket";
+
+				// Online with no bed respawn any more: the remembered bed is forgotten and its ticket given back.
+				p.setRespawnPosition(null, false);
+				BedGuard.tick(server);
+				if (VillageData.get(server).respawnBeds.containsKey(p.getUUID())) return "cleared respawn still remembered";
+				if (BedGuard.isProtected(server, RESPAWN_HEAD)) return "cleared respawn bed still protected";
+				if (!freeTicket(poi, RESPAWN_HEAD)) return "cleared respawn bed has no free ticket";
 
 				Village v = village(server);
 				v.reservedBeds.add(RESERVED_HEAD);
@@ -432,7 +451,7 @@ public class HeartholdClientGameTest implements FabricClientGameTest {
 				return "ok";
 			});
 			expect(r.equals("ok"), "6 bed guard: " + r);
-			pass("6 bed guard (respawn + reserved beds)");
+			pass("6 bed guard (respawn bed kept while offline + reserved beds)");
 		}
 
 		/** True if a villager could claim the bed now. Gives back any ticket taken by the probe. */

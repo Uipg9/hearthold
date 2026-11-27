@@ -52,8 +52,8 @@ A glinting stick. Right-click:
 - a **bed**: reserve it so villagers never claim it,
 - a **bell**: move the village center there.
 
-Your respawn bed is protected while you are online. To keep a bed safe at all times (for example on a
-server while you are away), reserve it with the rod.
+Your respawn bed is always protected: it is remembered even while you are offline, so villagers never
+take it.
 
 ## The ledger and the menu
 

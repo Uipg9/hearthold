@@ -25,7 +25,7 @@ public final class Village {
 
 	/** Small counters, grouped so the main codec stays under 16 fields. */
 	private record Stats(double taxCarry, int pending, int incomeYesterday, long taxesTotal, int farmland,
-			String highestTier, boolean jobsUnlocked, boolean taxesUnlocked) {
+			String highestTier, boolean jobsUnlocked, boolean taxesUnlocked, int pendingImmigrants) {
 		static final Codec<Stats> CODEC = RecordCodecBuilder.create(i -> i.group(
 			Codec.DOUBLE.optionalFieldOf("taxCarry", 0.0).forGetter(Stats::taxCarry),
 			Codec.INT.optionalFieldOf("pending", 0).forGetter(Stats::pending),
@@ -34,7 +34,8 @@ public final class Village {
 			Codec.INT.optionalFieldOf("farmland", 0).forGetter(Stats::farmland),
 			Codec.STRING.optionalFieldOf("highestTier", Tier.HAMLET.name()).forGetter(Stats::highestTier),
 			Codec.BOOL.optionalFieldOf("jobsUnlocked", false).forGetter(Stats::jobsUnlocked),
-			Codec.BOOL.optionalFieldOf("taxesUnlocked", false).forGetter(Stats::taxesUnlocked)
+			Codec.BOOL.optionalFieldOf("taxesUnlocked", false).forGetter(Stats::taxesUnlocked),
+			Codec.INT.optionalFieldOf("pendingImmigrants", 0).forGetter(Stats::pendingImmigrants)
 		).apply(i, Stats::new));
 	}
 
@@ -47,9 +48,9 @@ public final class Village {
 		Codec.STRING.optionalFieldOf("taxRate", TaxRate.FAIR.name()).forGetter(v -> v.taxRate.name()),
 		Codec.LONG.optionalFieldOf("foundedDay", 0L).forGetter(v -> v.foundedDay),
 		Codec.LONG.optionalFieldOf("lastProcessedDay", -1L).forGetter(v -> v.lastProcessedDay),
-		Stats.CODEC.optionalFieldOf("stats", new Stats(0, 0, 0, 0, 0, Tier.HAMLET.name(), false, false))
+		Stats.CODEC.optionalFieldOf("stats", new Stats(0, 0, 0, 0, 0, Tier.HAMLET.name(), false, false, 0))
 			.forGetter(v -> new Stats(v.taxCarry, v.pendingEmeralds, v.incomeYesterday, v.taxesTotal, v.farmland,
-				v.highestTier.name(), v.jobsUnlocked, v.taxesUnlocked)),
+				v.highestTier.name(), v.jobsUnlocked, v.taxesUnlocked, v.pendingImmigrants)),
 		Citizen.CODEC.listOf().optionalFieldOf("citizens", List.of()).forGetter(v -> List.copyOf(v.citizens.values())),
 		Codec.STRING.listOf().optionalFieldOf("chronicle", List.of()).forGetter(v -> v.chronicle),
 		BlockPos.CODEC.listOf().optionalFieldOf("reservedBeds", List.of()).forGetter(v -> List.copyOf(v.reservedBeds))
@@ -70,6 +71,7 @@ public final class Village {
 		}
 		v.jobsUnlocked = stats.jobsUnlocked();
 		v.taxesUnlocked = stats.taxesUnlocked();
+		v.pendingImmigrants = stats.pendingImmigrants();
 		for (Citizen c : citizens) v.citizens.put(c.id, c);
 		v.chronicle = new ArrayList<>(chronicle);
 		v.reservedBeds = new LinkedHashSet<>(beds);
@@ -96,6 +98,8 @@ public final class Village {
 	public Tier highestTier = Tier.HAMLET;
 	public boolean jobsUnlocked;
 	public boolean taxesUnlocked;
+	/** Tier-up immigrants earned while the owner was offline; handed out when they are next online. */
+	public int pendingImmigrants;
 	/** Citizens in join order. */
 	public final Map<UUID, Citizen> citizens = new LinkedHashMap<>();
 	public List<String> chronicle = new ArrayList<>();

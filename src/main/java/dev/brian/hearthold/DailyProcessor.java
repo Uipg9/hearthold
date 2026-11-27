@@ -17,8 +17,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponents;
@@ -27,16 +29,20 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.npc.villager.VillagerProfession;
 import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -61,6 +67,19 @@ public final class DailyProcessor {
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (server.getTickCount() % CHECK_INTERVAL == 0) tick(server);
 		});
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+			VillageService.deliverPendingImmigrants(handler.getPlayer()));
+	}
+
+	/** True when the center and all four corners of the village box are loaded and entity-ticking. */
+	private static boolean fullyTicking(ServerLevel level, Village v) {
+		BlockPos c = v.center;
+		int r = Village.RADIUS;
+		return level.isPositionEntityTicking(c)
+			&& level.isPositionEntityTicking(c.offset(-r, 0, -r))
+			&& level.isPositionEntityTicking(c.offset(r, 0, -r))
+			&& level.isPositionEntityTicking(c.offset(-r, 0, r))
+			&& level.isPositionEntityTicking(c.offset(r, 0, r));
 	}
 
 	private static void tick(MinecraftServer server) {
@@ -68,9 +87,14 @@ public final class DailyProcessor {
 		VillageData data = VillageData.get(server);
 		long day = VillageService.day(server);
 		for (Village v : data.all()) {
+			// The clock was moved back (/time set): resume counting from today.
+			if (v.lastProcessedDay > day) {
+				v.lastProcessedDay = day - 1;
+				data.setDirty();
+			}
 			if (v.lastProcessedDay >= day) continue;
-			// Unloaded villages are frozen: no catch-up.
-			if (level.getChunkSource().getChunkNow(v.center.getX() >> 4, v.center.getZ() >> 4) == null) continue;
+			// Partly loaded villages are frozen (no catch-up): a half-loaded census would wrongly starve/evict.
+			if (!fullyTicking(level, v)) continue;
 			if (v.lastProcessedDay >= 0) {
 				try {
 					processVillage(server, v, day);
@@ -116,7 +140,8 @@ public final class DailyProcessor {
 		boolean golem = !level.getEntitiesOfClass(IronGolem.class, box(v),
 			g -> g.isAlive() && v.contains(g.blockPosition())).isEmpty();
 		v.farmland = countPlantedFarmland(level, v);
-		List<Container> granary = granary(level, v);
+		Container treasury = treasury(level, v);
+		List<Container> granary = granary(level, v, treasury);
 		int granaryNutrition = 0;
 		for (Container c : granary) granaryNutrition += nutritionIn(c);
 		FoodPlan.Plan plan = FoodPlan.plan(present.size(), FoodPlan.fieldSupport(v.farmland), granaryNutrition);
@@ -178,13 +203,27 @@ public final class DailyProcessor {
 
 		// 4. Taxes.
 		double total = 0;
+		Map<Citizen, Double> owedBy = new LinkedHashMap<>();
 		for (Map.Entry<Citizen, DailyUpdate.Result> e : results.entrySet()) {
 			Citizen c = e.getKey();
 			double owed = Taxes.owed(e.getValue().band(), c.level, v.taxRate, jobs.get(c));
-			c.taxesPaid += Math.round(owed);
+			owedBy.put(c, owed);
 			total += owed;
 		}
 		Taxes.Split split = Taxes.split(total, v.taxCarry);
+		// Credit the whole emeralds actually paid in proportion to each share; the rounding rest goes to the first payer.
+		if (split.whole() > 0 && total > 0) {
+			int credited = 0;
+			Citizen first = null;
+			for (Map.Entry<Citizen, Double> e : owedBy.entrySet()) {
+				if (e.getValue() <= 0) continue;
+				if (first == null) first = e.getKey();
+				int share = (int) Math.floor(split.whole() * e.getValue() / total);
+				e.getKey().taxesPaid += share;
+				credited += share;
+			}
+			if (first != null) first.taxesPaid += split.whole() - credited;
+		}
 		v.taxCarry = split.carry();
 		v.pendingEmeralds += split.whole();
 		v.incomeYesterday = split.whole();
@@ -194,7 +233,6 @@ public final class DailyProcessor {
 			v.log(day, "The first taxes were paid.");
 		}
 		if (v.pendingEmeralds > 0) {
-			Container treasury = treasury(level, v);
 			if (treasury == null) {
 				if (owner != null) {
 					owner.sendSystemMessage(VillageService.error(
@@ -239,8 +277,11 @@ public final class DailyProcessor {
 				VillageService.giveOrDrop(owner, VillageService.newCitizenItem(owner, v, "immigrated as the village grew"));
 				owner.sendSystemMessage(VillageService.info(v.name + " grew into a " + tier.label()
 					+ "! A new villager wants to join: you got their item."));
+			} else {
+				v.pendingImmigrants++;
 			}
 		}
+		if (owner != null) VillageService.deliverPendingImmigrants(owner);
 
 		// 7. Morning report.
 		if (owner != null) {
@@ -313,25 +354,48 @@ public final class DailyProcessor {
 
 	/** Chests and barrels within {@link FoodPlan#GRANARY_RADIUS} of the center (loaded chunks only). */
 	public static List<Container> granary(ServerLevel level, Village v) {
-		return storageNear(level, v.center, FoodPlan.GRANARY_RADIUS, Integer.MAX_VALUE);
+		return granary(level, v, treasury(level, v));
 	}
 
-	private static List<Container> storageNear(ServerLevel level, BlockPos center, int radius, int limit) {
+	/** The granary without the treasury (or either half of a double-chest treasury). */
+	public static List<Container> granary(ServerLevel level, Village v, Container treasury) {
 		List<Container> found = new ArrayList<>();
+		for (BlockEntity be : storageNear(level, v.center, FoodPlan.GRANARY_RADIUS, Integer.MAX_VALUE)) {
+			Container c = (Container) be;
+			if (treasury != null && (c == treasury || treasury instanceof CompoundContainer cc && cc.contains(c))) continue;
+			found.add(c);
+		}
+		return found;
+	}
+
+	private static List<BlockEntity> storageNear(ServerLevel level, BlockPos center, int radius, int limit) {
+		List<BlockEntity> found = new ArrayList<>();
 		for (LevelChunk chunk : loadedChunks(level, center, radius)) {
 			for (BlockEntity be : chunk.getBlockEntities().values()) {
 				if (!(be instanceof ChestBlockEntity || be instanceof BarrelBlockEntity) || be.isRemoved()) continue;
 				BlockPos p = be.getBlockPos();
 				if (Math.abs(p.getX() - center.getX()) > radius || Math.abs(p.getY() - center.getY()) > radius
 					|| Math.abs(p.getZ() - center.getZ()) > radius) continue;
-				found.add((Container) be);
+				found.add(be);
 				if (found.size() >= limit) return found;
 			}
 		}
 		return found;
 	}
 
+	/** Plain food villagers will eat from the granary. Golden, enchanted, bowl/bottle foods are never taken. */
+	public static final Set<Item> GRANARY_FOOD = Set.of(
+		Items.BREAD, Items.CARROT, Items.POTATO, Items.BAKED_POTATO, Items.BEETROOT, Items.APPLE, Items.MELON_SLICE,
+		Items.SWEET_BERRIES, Items.GLOW_BERRIES, Items.PUMPKIN_PIE, Items.COOKIE, Items.DRIED_KELP,
+		Items.COD, Items.COOKED_COD, Items.SALMON, Items.COOKED_SALMON, Items.BEEF, Items.COOKED_BEEF,
+		Items.PORKCHOP, Items.COOKED_PORKCHOP, Items.CHICKEN, Items.COOKED_CHICKEN, Items.MUTTON, Items.COOKED_MUTTON,
+		Items.RABBIT, Items.COOKED_RABBIT);
+
 	private static int nutritionOf(ItemStack stack) {
+		if (!GRANARY_FOOD.contains(stack.getItem()) || stack.has(DataComponents.USE_REMAINDER)
+			|| stack.getRarity() != Rarity.COMMON) {
+			return 0;
+		}
 		FoodProperties food = stack.get(DataComponents.FOOD);
 		return food == null ? 0 : food.nutrition();
 	}
@@ -367,12 +431,26 @@ public final class DailyProcessor {
 	/** The marked treasury if it is still a loaded container, else the first chest/barrel near the center. */
 	public static Container treasury(ServerLevel level, Village v) {
 		if (v.treasury != null
-			&& level.getChunkSource().getChunkNow(v.treasury.getX() >> 4, v.treasury.getZ() >> 4) != null
-			&& level.getBlockEntity(v.treasury) instanceof Container c) {
-			return c;
+			&& level.getChunkSource().getChunkNow(v.treasury.getX() >> 4, v.treasury.getZ() >> 4) != null) {
+			Container marked = storageOf(level, level.getBlockEntity(v.treasury));
+			if (marked != null) return marked;
 		}
-		List<Container> near = storageNear(level, v.center, TREASURY_SEARCH_RADIUS, 1);
-		return near.isEmpty() ? null : near.get(0);
+		List<BlockEntity> near = storageNear(level, v.center, TREASURY_SEARCH_RADIUS, 1);
+		return near.isEmpty() ? null : storageOf(level, near.get(0));
+	}
+
+	/** A chest (both halves if double) or barrel as a container; null for anything else. */
+	private static Container storageOf(ServerLevel level, BlockEntity be) {
+		if (be instanceof BarrelBlockEntity barrel && !barrel.isRemoved()) return barrel;
+		if (be instanceof ChestBlockEntity chest && !chest.isRemoved()) {
+			BlockState state = chest.getBlockState();
+			if (state.getBlock() instanceof ChestBlock block) {
+				Container both = ChestBlock.getContainer(block, state, level, chest.getBlockPos(), true);
+				if (both != null) return both;
+			}
+			return chest;
+		}
+		return null;
 	}
 
 	/** Puts up to {@code count} emeralds into {@code to}; returns how many did not fit. */

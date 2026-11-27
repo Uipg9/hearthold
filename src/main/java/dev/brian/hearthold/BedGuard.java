@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.Level;
@@ -22,7 +23,7 @@ import net.minecraft.world.phys.AABB;
 
 /**
  * Keeps villagers out of player beds (respawn beds + rod-reserved beds). No mixin: a villager claims a bed
- * by taking its HOME POI ticket (one per bed), so we take that ticket ourselves and evict any claimant.
+ * by taking its HOME POI ticket (one per bed), so we evict any claimant and take that ticket ourselves.
  */
 public final class BedGuard {
 	private BedGuard() {}
@@ -37,40 +38,54 @@ public final class BedGuard {
 		});
 	}
 
-	/** One guard pass: claim protected beds, evict villagers from them, release beds no longer protected. */
+	/**
+	 * One guard pass: drop reserved beds that were broken, evict villagers from protected beds and take their
+	 * free tickets, release tickets of beds no longer protected.
+	 */
 	public static void tick(MinecraftServer server) {
 		ServerLevel level = server.overworld();
 		if (level == null) return;
 		VillageData data = VillageData.get(server);
 		PoiManager poi = level.getPoiManager();
-		Set<BlockPos> prot = protectedBeds(server);
 		boolean dirty = false;
 
+		// Reserved beds that were broken (chunk loaded, no HOME POI left) stop being reserved.
+		for (Village v : data.villages.values()) {
+			if (v.reservedBeds.removeIf(pos -> level.isLoaded(pos) && !poi.existsAtPosition(PoiTypes.HOME, pos))) {
+				dirty = true;
+			}
+		}
+
+		Set<BlockPos> prot = protectedBeds(server);
 		for (BlockPos pos : prot) {
+			// Never touch POI data in unloaded chunks (that would read sections from disk).
 			if (!level.isLoaded(pos) || !poi.existsAtPosition(PoiTypes.HOME, pos)) continue;
-			boolean evicted = evict(level, pos);
-			if (!data.heldBeds.contains(pos)) {
-				boolean took = poi.take(h -> h.is(PoiTypes.HOME), (h, p) -> p.equals(pos), pos, 1).isPresent();
-				if (took || evicted) {
-					data.heldBeds.add(pos);
-					dirty = true;
-				}
+			evict(level, pos);
+			// Take a ticket whenever one is free: first claim, after evictions, or after the bed was replaced.
+			if (freeTickets(poi, pos) > 0
+				&& poi.take(h -> h.is(PoiTypes.HOME), (h, p) -> p.equals(pos), pos, 1).isPresent()) {
+				if (data.heldBeds.add(pos)) dirty = true;
 			}
 		}
 
 		for (BlockPos pos : List.copyOf(data.heldBeds)) {
-			// Never touch POI data in unloaded chunks (that would read sections from disk).
-			if (!level.isLoaded(pos)) continue;
-			if (!poi.existsAtPosition(PoiTypes.HOME, pos)) {
-				data.heldBeds.remove(pos); // bed broken: its ticket went with it
-				dirty = true;
-			} else if (!prot.contains(pos)) {
-				poi.release(pos);
-				data.heldBeds.remove(pos);
-				dirty = true;
-			}
+			if (!level.isLoaded(pos) || prot.contains(pos)) continue;
+			// Only release when the ticket is actually taken (ours); a free ticket means someone else's
+			// release or a replaced bed already gave it back, and releasing again would free another claim.
+			if (poi.existsAtPosition(PoiTypes.HOME, pos) && freeTickets(poi, pos) == 0) poi.release(pos);
+			data.heldBeds.remove(pos);
+			dirty = true;
 		}
 		if (dirty) data.setDirty();
+	}
+
+	/** Free tickets of the HOME POI at {@code pos} (0 if there is none). */
+	private static int freeTickets(PoiManager poi, BlockPos pos) {
+		return poi.getInSquare(h -> h.is(PoiTypes.HOME), pos, 0, PoiManager.Occupancy.ANY)
+			.filter(r -> r.getPos().equals(pos))
+			.findFirst()
+			.map(PoiRecord::getFreeTickets)
+			.orElse(0);
 	}
 
 	/** True if {@code headPos} (an overworld bed head) is a player's respawn bed or a reserved bed. */
@@ -102,13 +117,18 @@ public final class BedGuard {
 		return pos.relative(state.getValue(AbstractBedBlock.FACING)).immutable();
 	}
 
-	/** Erases HOME memory pointing at this bed from nearby villagers. Returns whether any was evicted. */
-	private static boolean evict(ServerLevel level, BlockPos pos) {
+	/**
+	 * Evicts nearby villagers that remember this bed as home: {@link Villager#releasePoi} gives back the
+	 * ticket (vanilla releases the POI at the remembered pos), then the memory is erased.
+	 */
+	private static void evict(ServerLevel level, BlockPos pos) {
 		GlobalPos home = GlobalPos.of(Level.OVERWORLD, pos);
 		List<Villager> claimants = new ArrayList<>(level.getEntitiesOfClass(Villager.class,
 			new AABB(pos).inflate(EVICT_RANGE),
 			v -> v.getBrain().getMemory(MemoryModuleType.HOME).map(home::equals).orElse(false)));
-		for (Villager v : claimants) v.getBrain().eraseMemory(MemoryModuleType.HOME);
-		return !claimants.isEmpty();
+		for (Villager v : claimants) {
+			v.releasePoi(MemoryModuleType.HOME);
+			v.getBrain().eraseMemory(MemoryModuleType.HOME);
+		}
 	}
 }

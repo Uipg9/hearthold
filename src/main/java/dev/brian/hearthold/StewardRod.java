@@ -61,7 +61,7 @@ public final class StewardRod {
 		return cd != null && cd.copyTag().getCompound(KEY).isPresent();
 	}
 
-	/** Registers the right-click handler. (Implemented by the rod/bed agent.) */
+	/** Registers the right-click handler. */
 	public static void register() {
 		UseBlockCallback.EVENT.register(StewardRod::onUseBlock);
 	}
@@ -91,6 +91,10 @@ public final class StewardRod {
 		MinecraftServer server = level.getServer();
 		switch (target) {
 			case TREASURY -> {
+				if (level.dimension() != Level.OVERWORLD) {
+					sp.sendSystemMessage(VillageService.error("The treasury must be in the Overworld."));
+					return InteractionResult.FAIL;
+				}
 				long day = VillageService.day(server);
 				if (sp.isShiftKeyDown() && pos.equals(v.treasury)) {
 					v.treasury = null;

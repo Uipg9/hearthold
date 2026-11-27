@@ -153,6 +153,46 @@ public final class VillageService {
 		return info("A new villager arrived! Place them and give them a home.");
 	}
 
+	/** Hands the player every tier-up immigrant earned while they were offline. */
+	public static void deliverPendingImmigrants(ServerPlayer p) {
+		Optional<Village> ov = villageOf(p);
+		if (ov.isEmpty() || ov.get().pendingImmigrants <= 0) return;
+		Village v = ov.get();
+		int n = v.pendingImmigrants;
+		v.pendingImmigrants = 0;
+		for (int i = 0; i < n; i++) {
+			giveOrDrop(p, newCitizenItem(p, v, "immigrated as the village grew"));
+		}
+		p.sendSystemMessage(info(n == 1
+			? "A new villager wants to join " + v.name + ": you got their item."
+			: n + " new villagers want to join " + v.name + ": you got their items."));
+		data(p.level().getServer()).setDirty();
+	}
+
+	/** Removes the named citizen (case-insensitive, first match) from the player's village. */
+	public static Component dismiss(ServerPlayer p, String citizenName) {
+		Optional<Village> ov = villageOf(p);
+		if (ov.isEmpty()) return error("Found a village first.");
+		Village v = ov.get();
+		Citizen found = null;
+		for (Citizen c : v.citizens.values()) {
+			if (c.name.equalsIgnoreCase(citizenName.trim())) {
+				found = c;
+				break;
+			}
+		}
+		if (found == null) return error("No citizen named " + citizenName + " in " + v.name + ".");
+		MinecraftServer server = p.level().getServer();
+		v.citizens.remove(found.id);
+		for (Villager villager : villagersIn(server.overworld(), v)) {
+			CitizenTag tag = CitizenTag.of(villager);
+			if (tag != null && tag.owner().equals(v.owner) && tag.citizen().equals(found.id)) CitizenTag.clear(villager);
+		}
+		v.log(day(server), found.name + " was dismissed.");
+		data(server).setDirty();
+		return info(found.name + " was dismissed from " + v.name + ".");
+	}
+
 	public static Component setCenter(ServerPlayer p, BlockPos pos) {
 		Optional<Village> ov = villageOf(p);
 		if (ov.isEmpty()) return error("Found a village first.");

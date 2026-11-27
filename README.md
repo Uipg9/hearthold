@@ -1,68 +1,82 @@
+<p align="center"><img src="src/main/resources/assets/hearthold/icon.png" width="128" alt="icon"></p>
+
 # Hearthold
 
-Fabric mod for **Minecraft 26.3** (Java 25, unobfuscated Mojang names, no mappings).
+Found your own village and keep it alive. Build your villagers homes, plant enough farmland to feed
+them, give them jobs, and they pay you taxes in emeralds every dawn. Neglect them and they go on
+strike, and eventually pack up and leave.
 
-| Component | Version |
+Fabric mod for Minecraft 26.3 (Java 25, Mojang names). Vanilla-plus: no new blocks, items or mobs.
+
+**Requires:** Fabric API and [Villager Pickup](https://github.com/Uipg9/villagerpickup) (your starter
+villagers come as Villager Pickup items).
+
+## Getting started
+
+1. Press **V** (rebindable, category *Hearthold*) or type `/village`, then click **Found Village Here**.
+   The village center is where you stand. One village per player, Overworld only.
+2. You get **3 villagers** (as items), the **Steward's Ledger** and the **Steward's Rod**.
+3. Build each villager a house, place them (right-click a block with the item), and give them work.
+
+## What villagers need
+
+| Need | How to meet it |
 |---|---|
-| Minecraft | 26.3 |
-| Fabric Loader / API | 0.20.1 / 0.166.2+26.3 |
-| Fabric Loom / Gradle | 1.19.4 / 9.8.2 |
-| PocketCanvasCore | 1.0.0+26.3 (nested in the jar) |
-| PocketUICore | 1.16.0+26.3 (nested in the jar) |
-| Mod Menu | 21.0.1 (dev-only, never shipped) |
-| JUnit | 6.1.3 |
+| **Home** | A claimed bed inside a real room: walls, a roof, a door and a light source. One bed per room is best (+8 mood); two beds -2; three or more is cramped (-6). |
+| **Food** | One meal a day each. Every 6 planted farmland blocks in the village feed one villager. The rest eat from the **granary**: food in chests/barrels within 6 blocks of the center. |
+| **Work** | A profession (place a workstation). Nitwits and children are exempt. |
+| **Fair taxes** | Low +6 mood, Fair 0, High -10. |
+| **Safety / pride** | An iron golem (+3) and a bigger village (+2 / +4 / +6) help. |
 
-## Commands (PowerShell)
+## Moods (RimWorld-style)
 
-| Task | Command |
-|---|---|
-| Build + unit tests | `.\gradlew.bat build` |
-| Unit tests only | `.\gradlew.bat test` |
-| Launch the dev client | `.\gradlew.bat runClient` |
-| In-game smoke test | `.\gradlew.bat runClientGameTest` |
-| Everything, one-line results | `.\scripts\verify.ps1` (`-SkipGameTest`, `-NoDaemon`) |
+Each villager's mood is 50 plus all its thoughts (needs and recent memories such as *Fresh start*,
+*Moved into a new home*, *A neighbour died*). Mood drifts toward that target by up to 12 per day.
+Open a citizen in the menu to see every thought.
 
-`runClientGameTest` starts a real client window, joins a world, drives input and takes
-screenshots in `build\run\clientGameTest\screenshots\`. It exits on its own (about 1.5 minutes).
+| Mood | Band | Effect |
+|---|---|---|
+| 70+ | Happy | Pays taxes x1.5 |
+| 50-69 | Content | Pays taxes x1 |
+| 35-49 | Stressed | Pays taxes x0.5 |
+| below 35 | Unhappy | **On strike**: refuses to trade, pays nothing. After 4 unhappy dawns in a row they leave the village. |
 
-## Layout
+Taxes: 1 emerald per working villager per day at Fair (+0.25 per villager level), times the mood
+multiplier. They go into the **treasury**: a chest next to the center, or any chest/barrel you mark
+with the rod.
 
-- `src/main`: common code. `src/client`: client-only code (incl. the gametest, `ExampleCanvasScreen`, `ExamplePocketScreen`).
-- `src/test`: JUnit tests for pure logic. Write the test first, watch it fail, then implement.
-- Mixins: `*.mixins.json` use `defaultRequire: 1`, so a mixin that fails to apply fails the boot.
+## Steward's Rod
 
-## Porting to a new Minecraft version
+A glinting stick. Right-click:
+- a **chest or barrel**: make it the treasury (sneak-click it again to clear),
+- a **bed**: reserve it so villagers never claim it,
+- a **bell**: move the village center there.
 
-All version pins live in `gradle.properties`. `fabric.mod.json` reads its `"minecraft"` range from
-`minecraft_dependency`, so a port needs no source edits beyond real API breaks.
-`ModMetadataTest` fails if the two ever drift apart.
+Your respawn bed is protected while you are online. To keep a bed safe at all times (for example on a
+server while you are away), reserve it with the rod.
 
-From the template folder (`Desktop\MOdddd`), port every mod at once:
+## The ledger and the menu
+
+The **Steward's Ledger** (titled *<village> Ledger*) is a written book that rewrites itself every dawn: house and food guides,
+jobs and taxes pages (they unlock as you go), a census of every citizen and the village chronicle.
+
+`/village` opens the menu: **Overview** (tier, mood, food, treasury, chronicle), **Citizens** (needs,
+mood and thoughts of each villager) and **Steward** (new ledger, new rod, tax rate, move center, enroll
+nearby villagers, buy an immigrant for 20 emeralds).
+
+Growing from Hamlet to Village (5), Town (10) and City (20) brings a free immigrant each time.
+
+Commands: `/village`, `/village found|center|ledger|rod|enroll|immigrant|info`, `/village tax low|fair|high`,
+`/village dismiss <name>` (also a button on a citizen's page, for villagers that were lost).
+
+The dawn update only runs while the whole village area is loaded (you are nearby). Villages you are
+away from are frozen: no taxes, no hunger, no mood changes. Children never leave.
+
+## Building
 
 ```powershell
-.\scripts\port-all.ps1 -Mc 26.4 -FabricApi 0.170.0+26.4            # add -Loader / -Loom if Fabric says so
-.\scripts\port-all.ps1 -Mc 26.4 -FabricApi 0.170.0+26.4 -Only farmhand   # one mod
+.\gradlew.bat build          # build + unit tests
+.\scripts\verify.ps1         # build + unit tests + in-game client gametest
 ```
 
-Each mod gets a branch `mc/<version>`, updated properties, and a build. The script prints PASS/FAIL per
-mod with the first compile errors, and lists other deps still pinned to the old version (sgui, Pocket
-libs, Controlify). It skips mods with uncommitted changes and never commits; fix the FAILs, bump README
-version text, run `.\scriptserify.ps1`, then commit and push.
-
-## Notes
-
-- **Java 25 is required.** Point Gradle at it once per machine in `~/.gradle/gradle.properties`:
-  `org.gradle.java.home=C:/Program Files/Java/jdk-25.0.2`
-- **PocketCanvasCore and PocketUICore come from `~/.m2`** (`mavenLocal`), not a remote repo. Both were
-  ported to 26.3; the patches against the original sources are in `docs/pocket-26.3-port/`.
-- **26.3 input differences (PocketUICore):** Minecraft moved from GLFW to SDL3. Use `PocketKeys.*`
-  (maps to `InputConstants`) instead of GLFW constants; left mouse button is `1`, not `0`; open screens
-  with `Minecraft.getInstance().gui.setScreen(...)`. Gamepad support goes through SDL and is guarded, so a
-  missing controller never crashes the client. It is only unit-tested against a fake backend (no real
-  controller test yet); Controlify has no 26.x release.
-- The dev client uses software OpenGL on some machines, so startup is slow. That is expected.
-- GitHub Actions runs on manual dispatch only (runners cannot see the local Pocket artifact).
-
-## License
-
-CC0-1.0, like the Fabric example mod this started from.
+The Villager Pickup jar used for compiling lives in `libs/`. License: CC0-1.0.

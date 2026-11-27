@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.brian.hearthold.core.TaxRate;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -35,7 +36,17 @@ public final class VillageCommands {
 						.executes(ctx -> reply(ctx, p -> tax(p, StringArgumentType.getString(ctx, "rate"))))))
 				.then(Commands.literal("enroll").executes(ctx -> reply(ctx, VillageGui::enroll)))
 				.then(Commands.literal("immigrant").executes(ctx -> reply(ctx, VillageService::buyImmigrant)))
+				.then(Commands.literal("dismiss")
+					.then(Commands.argument("name", StringArgumentType.greedyString())
+						.suggests((ctx, b) -> SharedSuggestionProvider.suggest(citizenNames(ctx.getSource().getPlayer()), b))
+						.executes(ctx -> reply(ctx, p -> VillageService.dismiss(p, StringArgumentType.getString(ctx, "name"))))))
 				.then(Commands.literal("info").executes(ctx -> reply(ctx, VillageGui::summary)))));
+	}
+
+	/** Names of the player's current citizens, for tab completion. */
+	private static List<String> citizenNames(ServerPlayer p) {
+		if (p == null) return List.of();
+		return VillageService.villageOf(p).map(v -> v.citizens.values().stream().map(c -> c.name).toList()).orElse(List.of());
 	}
 
 	private static Component tax(ServerPlayer p, String arg) {

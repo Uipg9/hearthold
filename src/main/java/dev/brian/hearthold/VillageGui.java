@@ -58,6 +58,7 @@ public final class VillageGui extends SimpleGui {
 	public static final int DETAIL_HEAD_SLOT = 13;
 	public static final int[] THOUGHT_SLOTS = {19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43};
 	public static final int BACK_SLOT = 49;
+	public static final int DISMISS_SLOT = 51;
 
 	// Steward tab
 	public static final int LEDGER_SLOT = 19;
@@ -76,6 +77,8 @@ public final class VillageGui extends SimpleGui {
 	private int page = 0;
 	/** Citizen whose detail view is open, or null. */
 	private UUID detail = null;
+	/** Citizen whose Dismiss button was clicked once (next click confirms), or null. */
+	private UUID dismissArmed = null;
 	private final boolean hadVillage;
 
 	private VillageGui(ServerPlayer player) {
@@ -170,6 +173,7 @@ public final class VillageGui extends SimpleGui {
 				tab = index;
 				page = 0;
 				detail = null;
+				dismissArmed = null;
 				click();
 				refresh();
 			});
@@ -269,6 +273,7 @@ public final class VillageGui extends SimpleGui {
 				.addLoreLine(plain("Click for thoughts", ChatFormatting.AQUA))
 				.setCallback((s, t, a, g) -> {
 					detail = id;
+					dismissArmed = null;
 					click();
 					refresh();
 				}));
@@ -335,9 +340,32 @@ public final class VillageGui extends SimpleGui {
 		setSlot(BACK_SLOT, new GuiElementBuilder(Items.ARROW).setName(plain("Back", ChatFormatting.AQUA))
 			.setCallback((i, ty, a, g) -> {
 				detail = null;
+				dismissArmed = null;
 				click();
 				refresh();
 			}));
+		UUID id = c.id;
+		String name = c.name;
+		boolean armed = id.equals(dismissArmed);
+		GuiElementBuilder dismiss = new GuiElementBuilder(Items.BARRIER)
+			.setName(plain(armed ? "Click again to confirm" : "Dismiss citizen", ChatFormatting.RED))
+			.setLore(lines(ChatFormatting.GRAY, "Removes them from the census. Use for villagers that were lost."))
+			.setCallback((i, ty, a, g) -> {
+				if (!id.equals(dismissArmed)) {
+					dismissArmed = id;
+					click();
+					refresh();
+					return;
+				}
+				dismissArmed = null;
+				act(() -> {
+					Component reply = VillageService.dismiss(player, name);
+					if (!isError(reply)) detail = null; // back to the citizens list
+					return reply;
+				});
+			});
+		if (armed) dismiss.glow();
+		setSlot(DISMISS_SLOT, dismiss);
 		fillRow(5);
 	}
 

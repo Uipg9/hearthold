@@ -1,0 +1,35 @@
+{
+	"schemaVersion": 1,
+	"id": "hearthold",
+	"version": "${version}",
+	"name": "Hearthold",
+	"description": "Found and run your own village: house, feed and employ your villagers, keep their mood up, and collect their taxes. Needs Villager Pickup.",
+	"authors": [
+		"Uipg9"
+	],
+	"contact": {
+		"homepage": "https://github.com/Uipg9/hearthold",
+		"sources": "https://github.com/Uipg9/hearthold"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/hearthold/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.brian.hearthold.Hearthold"
+		],
+		"client": [
+			"dev.brian.hearthold.client.HeartholdClient"
+		],
+		"fabric-client-gametest": [
+			"dev.brian.hearthold.client.HeartholdClientGameTest"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "${minecraft_dependency}",
+		"java": ">=25",
+		"fabric-api": "*",
+		"villagerpickup": ">=1.0.0"
+	}
+}

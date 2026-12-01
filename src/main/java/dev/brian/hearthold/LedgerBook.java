@@ -3,6 +3,7 @@ package dev.brian.hearthold;
 import dev.brian.hearthold.core.LedgerText;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -35,12 +36,19 @@ public final class LedgerBook {
 		return cd != null && cd.copyTag().getCompound(KEY).isPresent();
 	}
 
-	/** Rewrites every ledger in the player's inventory with the village's current state. */
+	/** True if this CUSTOM_DATA root is a ledger written for {@code owner}'s village. */
+	static boolean isOwnedBy(CompoundTag customData, UUID owner) {
+		return customData.getCompound(KEY).flatMap(t -> t.getString("owner"))
+			.map(owner.toString()::equals).orElse(false);
+	}
+
+	/** Rewrites every ledger of this village in the player's inventory (other villages' ledgers stay as they are). */
 	public static int refresh(ServerPlayer p, Village v) {
 		int n = 0;
 		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
 			ItemStack s = p.getInventory().getItem(i);
-			if (isLedger(s)) {
+			CustomData cd = s.get(DataComponents.CUSTOM_DATA);
+			if (isLedger(s) && isOwnedBy(cd.copyTag(), v.owner)) {
 				write(p.level().getServer(), s, v);
 				n++;
 			}

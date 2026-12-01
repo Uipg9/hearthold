@@ -345,7 +345,6 @@ public final class VillageGui extends SimpleGui {
 				refresh();
 			}));
 		UUID id = c.id;
-		String name = c.name;
 		boolean armed = id.equals(dismissArmed);
 		GuiElementBuilder dismiss = new GuiElementBuilder(Items.BARRIER)
 			.setName(plain(armed ? "Click again to confirm" : "Dismiss citizen", ChatFormatting.RED))
@@ -359,7 +358,7 @@ public final class VillageGui extends SimpleGui {
 				}
 				dismissArmed = null;
 				act(() -> {
-					Component reply = VillageService.dismiss(player, name);
+					Component reply = VillageService.dismiss(player, id);
 					if (!isError(reply)) detail = null; // back to the citizens list
 					return reply;
 				});

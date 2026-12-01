@@ -60,7 +60,8 @@ public final class BedGuard {
 		for (BlockPos pos : prot) {
 			// Never touch POI data in unloaded chunks (that would read sections from disk).
 			if (!level.isLoaded(pos) || !poi.existsAtPosition(PoiTypes.HOME, pos)) continue;
-			evict(level, pos);
+			// The entity scan is expensive: skip it while we hold the bed's only ticket (nobody else can).
+			if (needsEvict(data.heldBeds.contains(pos), freeTickets(poi, pos))) evict(level, pos);
 			// Take a ticket whenever one is free: first claim, after evictions, or after the bed was replaced.
 			if (freeTickets(poi, pos) > 0
 				&& poi.take(h -> h.is(PoiTypes.HOME), (h, p) -> p.equals(pos), pos, 1).isPresent()) {
@@ -77,6 +78,14 @@ public final class BedGuard {
 			dirty = true;
 		}
 		if (dirty) data.setDirty();
+	}
+
+	/**
+	 * A bed needs the claimant scan unless Hearthold holds it and no ticket is free: a bed has one HOME
+	 * ticket, so then the taken ticket is ours and no villager can have claimed it.
+	 */
+	static boolean needsEvict(boolean held, int freeTickets) {
+		return !(held && freeTickets == 0);
 	}
 
 	/** Free tickets of the HOME POI at {@code pos} (0 if there is none). */

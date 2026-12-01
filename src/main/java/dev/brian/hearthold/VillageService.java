@@ -59,6 +59,8 @@ public final class VillageService {
 		if (data.byOwner(p.getUUID()).isPresent()) return error("You already run a village. Use /village to manage it.");
 		if (p.level().dimension() != Level.OVERWORLD) return error("Villages can only be founded in the Overworld.");
 		BlockPos pos = p.blockPosition();
+		Optional<Village> foreign = data.foreignVillageAt(p.getUUID(), pos);
+		if (foreign.isPresent()) return insideForeign(foreign.get(), "found a village");
 		long day = day(server);
 		String name = VillageNames.village(server.overworld().getSeed() ^ pos.asLong());
 		Village v = new Village(p.getUUID(), p.getName().getString(), name, pos, day);
@@ -139,6 +141,9 @@ public final class VillageService {
 		if (ov.isEmpty()) return error("Found a village first.");
 		int have = p.getInventory().countItem(Items.EMERALD);
 		if (have < IMMIGRANT_COST) return error("An immigrant family costs " + IMMIGRANT_COST + " emeralds (you have " + have + ").");
+		// Create the citizen first so a failed spawn never costs emeralds.
+		ItemStack immigrant = newCitizenItem(p, ov.get(), "immigrated for " + IMMIGRANT_COST + " emeralds");
+		if (immigrant.isEmpty()) return error("No immigrant could be found right now. Your emeralds were not taken.");
 		int left = IMMIGRANT_COST;
 		for (int i = 0; i < p.getInventory().getContainerSize() && left > 0; i++) {
 			ItemStack s = p.getInventory().getItem(i);
@@ -148,7 +153,7 @@ public final class VillageService {
 				left -= take;
 			}
 		}
-		giveOrDrop(p, newCitizenItem(p, ov.get(), "immigrated for " + IMMIGRANT_COST + " emeralds"));
+		giveOrDrop(p, immigrant);
 		data(p.level().getServer()).setDirty();
 		return info("A new villager arrived! Place them and give them a home.");
 	}
@@ -169,26 +174,28 @@ public final class VillageService {
 		data(p.level().getServer()).setDirty();
 	}
 
-	/** Removes the named citizen (case-insensitive, first match) from the player's village. */
+	/** Removes the named citizen (case-insensitive, first match) from the player's village. For /village dismiss. */
 	public static Component dismiss(ServerPlayer p, String citizenName) {
 		Optional<Village> ov = villageOf(p);
 		if (ov.isEmpty()) return error("Found a village first.");
 		Village v = ov.get();
-		Citizen found = null;
-		for (Citizen c : v.citizens.values()) {
-			if (c.name.equalsIgnoreCase(citizenName.trim())) {
-				found = c;
-				break;
-			}
-		}
+		Citizen found = v.citizenNamed(citizenName);
 		if (found == null) return error("No citizen named " + citizenName + " in " + v.name + ".");
+		return dismiss(p, found.id);
+	}
+
+	/** Removes exactly this citizen from the player's village (names are not unique; the menu uses this). */
+	public static Component dismiss(ServerPlayer p, UUID citizenId) {
+		Optional<Village> ov = villageOf(p);
+		if (ov.isEmpty()) return error("Found a village first.");
+		Village v = ov.get();
 		MinecraftServer server = p.level().getServer();
-		v.citizens.remove(found.id);
+		Citizen found = v.dismiss(citizenId, day(server));
+		if (found == null) return error("That citizen is no longer part of " + v.name + ".");
 		for (Villager villager : villagersIn(server.overworld(), v)) {
 			CitizenTag tag = CitizenTag.of(villager);
 			if (tag != null && tag.owner().equals(v.owner) && tag.citizen().equals(found.id)) CitizenTag.clear(villager);
 		}
-		v.log(day(server), found.name + " was dismissed.");
 		data(server).setDirty();
 		return info(found.name + " was dismissed from " + v.name + ".");
 	}
@@ -197,11 +204,18 @@ public final class VillageService {
 		Optional<Village> ov = villageOf(p);
 		if (ov.isEmpty()) return error("Found a village first.");
 		if (p.level().dimension() != Level.OVERWORLD) return error("The village center must be in the Overworld.");
+		Optional<Village> foreign = data(p.level().getServer()).foreignVillageAt(p.getUUID(), pos);
+		if (foreign.isPresent()) return insideForeign(foreign.get(), "move your village center");
 		Village v = ov.get();
 		v.center = pos.immutable();
 		v.log(day(p.level().getServer()), "The village center moved to " + pos.toShortString() + ".");
 		data(p.level().getServer()).setDirty();
 		return info("Village center set to " + pos.toShortString() + ".");
+	}
+
+	/** "You can't {action} inside {village}, {owner}'s village." */
+	public static Component insideForeign(Village other, String action) {
+		return error("You can't " + action + " inside " + other.name + ", " + other.ownerName + "'s village.");
 	}
 
 	public static void giveOrDrop(ServerPlayer p, ItemStack stack) {

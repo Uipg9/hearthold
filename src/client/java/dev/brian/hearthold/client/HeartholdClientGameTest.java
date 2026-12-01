@@ -116,6 +116,7 @@ public class HeartholdClientGameTest implements FabricClientGameTest {
 			bedGuard();
 			menuTabs();
 			ledger();
+			multiplayerAndDismiss();
 		}
 
 		// ---- setup ----
@@ -492,6 +493,48 @@ public class HeartholdClientGameTest implements FabricClientGameTest {
 			});
 			expect(r.equals("ok"), "8 ledger: " + r);
 			pass("8 ledger pages");
+		}
+
+		// ---- 9. dismiss by id, other players' villages and ledgers ----
+
+		private void multiplayerAndDismiss() {
+			String r = server(server -> {
+				ServerPlayer p = player(server);
+				Village v = village(server);
+				// Two citizens with the same name: dismissing by id removes exactly the second one.
+				Citizen first = new Citizen(UUID.randomUUID(), "Twin", 0);
+				Citizen second = new Citizen(UUID.randomUUID(), "Twin", 0);
+				v.citizens.put(first.id, first);
+				v.citizens.put(second.id, second);
+				Component reply = VillageService.dismiss(p, second.id);
+				if (v.citizens.containsKey(second.id)) return "dismissed citizen still listed: " + reply.getString();
+				if (!v.citizens.containsKey(first.id)) return "the other same-named citizen was dismissed";
+				v.citizens.remove(first.id);
+
+				// Another player's village: no center move into it, and its ledger is not rewritten by ours.
+				UUID stranger = UUID.randomUUID();
+				Village other = new Village(stranger, "Stranger", "Elsewhere", new BlockPos(300, 100, 300), 0);
+				VillageData.get(server).villages.put(stranger, other);
+				try {
+					BlockPos before = v.center;
+					VillageService.setCenter(p, new BlockPos(300, 100, 300));
+					if (!v.center.equals(before)) return "center moved into another player's village";
+					// Inventory.add moves the stack into a slot (the original is emptied), so track the slot.
+					int slot = p.getInventory().getFreeSlot();
+					if (slot < 0) return "no free slot for the foreign ledger";
+					p.getInventory().setItem(slot, LedgerBook.create(server, other));
+					LedgerBook.refresh(p, v);
+					ItemStack foreign = p.getInventory().getItem(slot);
+					WrittenBookContent book = foreign.get(DataComponents.WRITTEN_BOOK_CONTENT);
+					if (book == null || !book.title().raw().equals("Elsewhere Ledger")) return "other village's ledger was rewritten";
+					p.getInventory().setItem(slot, ItemStack.EMPTY);
+				} finally {
+					VillageData.get(server).villages.remove(stranger);
+				}
+				return "ok";
+			});
+			expect(r.equals("ok"), "9 multiplayer/dismiss: " + r);
+			pass("9 dismiss by id, foreign village and ledger");
 		}
 
 		// ---- helpers ----

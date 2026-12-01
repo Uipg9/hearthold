@@ -119,6 +119,21 @@ public final class Village {
 		while (chronicle.size() > MAX_CHRONICLE) chronicle.remove(0);
 	}
 
+	/** First citizen with this name (case-insensitive, trimmed), or null. Names are not unique. */
+	public Citizen citizenNamed(String name) {
+		for (Citizen c : citizens.values()) {
+			if (c.name.equalsIgnoreCase(name.trim())) return c;
+		}
+		return null;
+	}
+
+	/** Removes the citizen with this id and logs it. Returns the removed citizen, or null if there was none. */
+	public Citizen dismiss(UUID id, long day) {
+		Citizen c = citizens.remove(id);
+		if (c != null) log(day, c.name + " was dismissed.");
+		return c;
+	}
+
 	public boolean contains(BlockPos pos) {
 		long dx = pos.getX() - center.getX();
 		long dz = pos.getZ() - center.getZ();

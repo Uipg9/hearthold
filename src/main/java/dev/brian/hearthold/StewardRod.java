@@ -115,6 +115,11 @@ public final class StewardRod {
 				if (v.reservedBeds.remove(head)) {
 					sp.sendSystemMessage(VillageService.info("Bed released: villagers may claim it."));
 				} else {
+					Optional<Village> foreign = VillageData.get(server).foreignVillageAt(sp.getUUID(), head);
+					if (foreign.isPresent()) {
+						sp.sendSystemMessage(VillageService.insideForeign(foreign.get(), "reserve a bed"));
+						return InteractionResult.FAIL;
+					}
 					v.reservedBeds.add(head);
 					sp.sendSystemMessage(VillageService.info("Bed reserved: villagers won't claim it."));
 				}

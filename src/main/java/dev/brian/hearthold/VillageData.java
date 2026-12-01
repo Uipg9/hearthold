@@ -50,6 +50,14 @@ public class VillageData extends SavedData {
 		return v != null && v.citizens.containsKey(tag.citizen()) ? Optional.of(v) : Optional.empty();
 	}
 
+	/** Another player's village containing {@code pos} (overworld), if any. Keeps players out of each other's villages. */
+	public Optional<Village> foreignVillageAt(UUID player, BlockPos pos) {
+		for (Village v : villages.values()) {
+			if (!v.owner.equals(player) && v.contains(pos)) return Optional.of(v);
+		}
+		return Optional.empty();
+	}
+
 	public List<Village> all() {
 		return new ArrayList<>(villages.values());
 	}

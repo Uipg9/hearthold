@@ -23,7 +23,7 @@ villagers come as Villager Pickup items).
 | Need | How to meet it |
 |---|---|
 | **Home** | A claimed bed inside a real room: walls, a roof, a door and a light source. One bed per room is best (+8 mood); two beds -2; three or more is cramped (-6). |
-| **Food** | One meal a day each. Every 6 planted farmland blocks in the village feed one villager. The rest eat from the **granary**: food in chests/barrels within 6 blocks of the center. |
+| **Food** | One meal a day each. Every 6 planted farmland blocks in the village feed one villager. The rest eat from the **granary**: food in chests/barrels within 6 blocks of the center. When there isn't enough, citizens are fed in the order they joined. |
 | **Work** | A profession (place a workstation). Nitwits and children are exempt. |
 | **Fair taxes** | Low +6 mood, Fair 0, High -10. |
 | **Safety / pride** | An iron golem (+3) and a bigger village (+2 / +4 / +6) help. |
